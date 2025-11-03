@@ -90,13 +90,25 @@ class OnvifPtzController {
   }
 
   async zoomIn() {
-    await this.sendSoapRequest(this.createContinuousMoveEnvelope("0.05"));
-    await this.sendSoapRequest(this.createStopEnvelope());
+    const moveResponse = await this.sendSoapRequest(this.createContinuousMoveEnvelope("0.01"));
+    const stopResponse = await this.sendSoapRequest(this.createStopEnvelope());
+    return {
+      moveResponse,
+      stopResponse,
+      direction: 'in',
+      timestamp: new Date().toISOString()
+    };
   }
 
   async zoomOut() {
-    await this.sendSoapRequest(this.createContinuousMoveEnvelope("-0.05"));
-    await this.sendSoapRequest(this.createStopEnvelope());
+    const moveResponse = await this.sendSoapRequest(this.createContinuousMoveEnvelope("-0.01"));
+    const stopResponse = await this.sendSoapRequest(this.createStopEnvelope());
+    return {
+      moveResponse,
+      stopResponse,
+      direction: 'out',
+      timestamp: new Date().toISOString()
+    };
   }
 }
 
@@ -175,6 +187,12 @@ app.get("/", (req, res) => {
             background: #0056b3;
             transform: translateY(-1px);
           }
+          button[style*="background: #28a745"]:hover {
+            background: #218838 !important;
+          }
+          button[style*="background: #dc3545"]:hover {
+            background: #c82333 !important;
+          }
           button:active {
             transform: translateY(0);
             background: #004085;
@@ -193,6 +211,7 @@ app.get("/", (req, res) => {
         </style>
         <script>
           let zoomInterval = null;
+          let sequentialOperation = null;
           
           function startZoom(direction) {
             if (zoomInterval) return;
@@ -200,11 +219,17 @@ app.get("/", (req, res) => {
             const endpoint = direction === 'in' ? '/zoom/in' : '/zoom/out';
             
             // Start immediately
-            fetch(endpoint).catch(err => alert('Error: ' + err.message));
+            fetch(endpoint)
+              .then(response => response.json())
+              .then(data => console.log('Zoom response:', data))
+              .catch(err => alert('Error: ' + err.message));
             
             // Continue every 350ms 
             zoomInterval = setInterval(() => {
-              fetch(endpoint).catch(err => alert('Error: ' + err.message));
+              fetch(endpoint)
+                .then(response => response.json())
+                .then(data => console.log('Zoom response:', data))
+                .catch(err => alert('Error: ' + err.message));
             }, 350);
           }
           
@@ -212,6 +237,42 @@ app.get("/", (req, res) => {
             if (zoomInterval) {
               clearInterval(zoomInterval);
               zoomInterval = null;
+            }
+          }
+
+          async function executeSequentialZoom(type) {
+            // Stop any current operations
+            if (sequentialOperation) {
+              sequentialOperation.abort = true;
+            }
+            stopZoom();
+            
+            const operation = { abort: false };
+            sequentialOperation = operation;
+            const responses = [];
+            
+            try {
+              if (type === 'wide') {
+                // Wide: 7 zoom out operations
+                for (let i = 0; i < 7; i++) {
+                  if (operation.abort) break;
+                  await fetch('/zoom/out');
+                  if (i < 6) await new Promise(resolve => setTimeout(resolve, 100));
+                }
+              } else if (type === 'close') {
+                // Close: 5 zoom in operations  
+                for (let i = 0; i < 5; i++) {
+                  if (operation.abort) break;
+                  await fetch('/zoom/in');
+                  if (i < 4) await new Promise(resolve => setTimeout(resolve, 100));
+                }
+              }
+            } catch (err) {
+              alert('Error: ' + err.message);
+            } finally {
+              if (sequentialOperation === operation) {
+                sequentialOperation = null;
+              }
             }
           }
         </script>
@@ -223,6 +284,10 @@ app.get("/", (req, res) => {
             <button onmousedown="startZoom('in')" onmouseup="stopZoom()" onmouseleave="stopZoom()" ontouchstart="startZoom('in')" ontouchend="stopZoom()">Zoom In</button>
             <button onmousedown="startZoom('out')" onmouseup="stopZoom()" onmouseleave="stopZoom()" ontouchstart="startZoom('out')" ontouchend="stopZoom()">Zoom Out</button>
           </div>
+          <div class="button-container" style="margin-top: 20px;">
+            <button onclick="executeSequentialZoom('wide')" style="background: #28a745;">Wide</button>
+            <button onclick="executeSequentialZoom('close')" style="background: #dc3545;">Close</button>
+          </div>
         </div>
       </body>
     </html>
@@ -231,19 +296,35 @@ app.get("/", (req, res) => {
 
 app.get("/zoom/in", async (req, res) => {
   try {
-    await ptzController.zoomIn();
-    res.send("Zoom in command sent");
+    const result = await ptzController.zoomIn();
+    res.json({
+      success: true,
+      message: "Zoom in command sent",
+      data: result
+    });
   } catch (err) {
-    res.status(500).send("Error: " + err.message);
+    res.status(500).json({
+      success: false,
+      message: "Error: " + err.message,
+      data: null
+    });
   }
 });
 
 app.get("/zoom/out", async (req, res) => {
   try {
-    await ptzController.zoomOut();
-    res.send("Zoom out command sent");
+    const result = await ptzController.zoomOut();
+    res.json({
+      success: true,
+      message: "Zoom out command sent",
+      data: result
+    });
   } catch (err) {
-    res.status(500).send("Error: " + err.message);
+    res.status(500).json({
+      success: false,
+      message: "Error: " + err.message,
+      data: null
+    });
   }
 });
 
